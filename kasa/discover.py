@@ -119,6 +119,7 @@ from kasa.deviceconfig import (
     DeviceConfig,
     DeviceConnectionParameters,
     DeviceEncryptionType,
+    DeviceFamily,
     TpapParameters,
 )
 from kasa.exceptions import (
@@ -869,6 +870,19 @@ class Discover:
             # has mgt_encrypt_schm, checked above.
             encrypt_type = DeviceEncryptionType.Tpap.value
             tpap = Discover._get_tpap_parameters(discovery_result)
+
+        if (
+            type_ == DeviceFamily.SmartKasaSwitch.value
+            and (discovery_result.device_model or "").startswith("HS200")
+            and encrypt_type
+            in (DeviceEncryptionType.Aes.value, DeviceEncryptionType.Klap.value)
+            and not encrypt_schm.is_support_https
+        ):
+            # With third-party compatibility on, the switch announces no tpap
+            # object but accepts TPAP. 1.4.0 advertises AES and refuses it
+            # (error 1003). 1.4.1 advertises KLAP, where a second KLAP client
+            # ends the session of the first.
+            encrypt_type = DeviceEncryptionType.Tpap.value
 
         if not encrypt_type:
             raise UnsupportedDeviceError(

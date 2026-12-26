@@ -72,7 +72,7 @@ from passlib.hash import md5_crypt, sha256_crypt
 from yarl import URL
 
 from kasa.credentials import Credentials
-from kasa.deviceconfig import DeviceConfig, TpapParameters, _as_int
+from kasa.deviceconfig import DeviceConfig, DeviceFamily, TpapParameters, _as_int
 from kasa.exceptions import (
     SMART_AUTHENTICATION_ERRORS,
     SMART_RETRYABLE_ERRORS,
@@ -725,6 +725,15 @@ class TpapTransport(BaseTransport):
             return self._tpap
         return await self._lookup_tpap()
 
+    def _supplies_no_settings(self) -> bool:
+        """Whether the device takes the account password without announcing it.
+
+        Kasa smart switches (HS200 1.4.0 and 1.4.1) leave out the tpap object
+        while third-party compatibility is on.
+        """
+        family = self._config.connection_type.device_family
+        return family is DeviceFamily.SmartKasaSwitch
+
     async def _lookup_tpap(self) -> TpapParameters:
         """Read login settings from an already selected non-camera TPAP endpoint."""
         https = self._bootstrap_url.scheme == "https"
@@ -742,6 +751,8 @@ class TpapTransport(BaseTransport):
         self._handle_login_error_code(data, "discover")
         result = self._require_result_dict(data, "discover")
         values = result.get("tpap")
+        if values is None and self._supplies_no_settings():
+            values = {"tls": 0, "pake": [2]}
         if not isinstance(values, dict):
             raise self._parameter_error("were not supplied by the device")
 
