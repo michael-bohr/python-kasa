@@ -249,6 +249,8 @@ class _DiscoverProtocol(asyncio.DatagramProtocol):
     """
 
     DISCOVERY_START_TIMEOUT = 1
+    #: Seconds an IOT device's port 20002 reply waits for its port 9999 reply
+    LEGACY_REPLY_GRACE = 1.5
 
     discovered_devices: DeviceDict
 
@@ -287,6 +289,9 @@ class _DiscoverProtocol(asyncio.DatagramProtocol):
         self.timeout = timeout
         self.discovery_timeout = discovery_timeout
         self.seen_hosts: set[str] = set()
+        # Port 20002 replies held back by _hold_for_legacy_reply
+        self._held_replies: dict[str, tuple[bytes, tuple[str, int]]] = {}
+        self._released_hosts: set[str] = set()
         self.discover_task: asyncio.Task | None = None
         self.callback_tasks: list[asyncio.Task] = []
         self.target_discovered: bool = False
@@ -310,6 +315,8 @@ class _DiscoverProtocol(asyncio.DatagramProtocol):
             # if target_discovered then cancel was called internally
             if not self.target_discovered:
                 raise
+        for ip in list(self._held_replies):
+            self._use_held_reply(ip)
         # Wait for any pending callbacks to complete
         await asyncio.gather(*self.callback_tasks)
 
@@ -381,6 +388,10 @@ class _DiscoverProtocol(asyncio.DatagramProtocol):
             else:
                 return
             info = json_func(data, ip)
+            if port == self.discovery_port:
+                self._held_replies.pop(ip, None)
+            elif self._hold_for_legacy_reply(info, data, addr):
+                return
             if self.on_discovered_raw is not None:
                 self.on_discovered_raw(
                     {
@@ -408,6 +419,35 @@ class _DiscoverProtocol(asyncio.DatagramProtocol):
             self._run_callback_task(self.on_discovered(device))
 
         self._handle_discovered_event()
+
+    def _hold_for_legacy_reply(
+        self, info: dict[str, Any], data: bytes, addr: tuple[str, int]
+    ) -> bool:
+        """Hold an IOT device's port 20002 reply, so that port 9999 wins.
+
+        Some older Kasa devices answer on both ports, but refuse the KLAP login
+        that the newer reply advertises. Which reply arrives first varies.
+        """
+        ip = addr[0]
+        grace = min(self.LEGACY_REPLY_GRACE, self.discovery_timeout)
+        device_type = str((info.get("result") or {}).get("device_type", ""))
+        if (
+            grace <= 0
+            or ip in self._released_hosts
+            or not device_type.startswith("IOT.")
+        ):
+            return False
+        self.seen_hosts.discard(ip)
+        if ip not in self._held_replies:
+            self._held_replies[ip] = (data, addr)
+            asyncio.get_running_loop().call_later(grace, self._use_held_reply, ip)
+        return True
+
+    def _use_held_reply(self, ip: str) -> None:
+        """Use a held reply if no port 9999 reply replaced it."""
+        if (held := self._held_replies.pop(ip, None)) is not None:
+            self._released_hosts.add(ip)
+            self.datagram_received(*held)
 
     def _handle_discovered_event(self) -> None:
         """If target is in seen_hosts cancel discover_task."""

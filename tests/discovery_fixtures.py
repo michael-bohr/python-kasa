@@ -258,8 +258,10 @@ def patch_discovery(fixture_infos: dict[str, FixtureInfo], mocker: MockerFixture
     callback_queue: asyncio.Queue = asyncio.Queue()
     exception_queue: asyncio.Queue = asyncio.Queue()
 
-    async def process_callback_queue(finished_event: asyncio.Event) -> None:
-        while (finished_event.is_set() is False) or callback_queue.qsize():
+    async def process_callback_queue() -> None:
+        # Runs until the test's loop closes: held replies are released after
+        # do_discover has returned.
+        while True:
             coro = await callback_queue.get()
             try:
                 await coro
@@ -290,8 +292,7 @@ def patch_discovery(fixture_infos: dict[str, FixtureInfo], mocker: MockerFixture
         Handles test cases modifying the ip and hostname of the first fixture
         for discover_single testing.
         """
-        finished_event = asyncio.Event()
-        asyncio.create_task(process_callback_queue(finished_event))
+        asyncio.create_task(process_callback_queue())
 
         for ip, dm in discovery_mocks.items():
             first_ip = list(discovery_mocks.values())[0].ip
@@ -319,8 +320,6 @@ def patch_discovery(fixture_infos: dict[str, FixtureInfo], mocker: MockerFixture
                 dm._datagram,
                 (dm.ip, port),
             )
-        # Setting this event will stop the processing of callbacks
-        finished_event.set()
 
     mocker.patch("kasa.discover._DiscoverProtocol.do_discover", mock_discover)
 
