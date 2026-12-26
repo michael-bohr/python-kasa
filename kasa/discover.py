@@ -425,8 +425,9 @@ class _DiscoverProtocol(asyncio.DatagramProtocol):
     ) -> bool:
         """Hold an IOT device's port 20002 reply, so that port 9999 wins.
 
-        Some older Kasa devices answer on both ports, but refuse the KLAP login
-        that the newer reply advertises. Which reply arrives first varies.
+        Some older Kasa devices answer on both ports, in varying order. Port 9999
+        needs no login session, so prefer it over the KLAP that the newer reply
+        advertises, and use the same connection every time.
         """
         ip = addr[0]
         grace = min(self.LEGACY_REPLY_GRACE, self.discovery_timeout)
