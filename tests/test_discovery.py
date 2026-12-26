@@ -568,6 +568,8 @@ async def test_discover_datagram_received(
 ) -> None:
     """Verify that datagram received fills discovered_devices."""
     proto = _DiscoverProtocol()
+    # Use every reply at once: test_overlay_two_replies.py covers the wait
+    proto.LEGACY_REPLY_GRACE = 0
 
     mocker.patch.object(XorEncryption, "decrypt")
 
